@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>GreenGlow Cosmetics — Der Weg einer Bestellung</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;height:100%;background:#0a100d;overflow:hidden}
+  @keyframes gg-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
+  @keyframes gg-pulse{0%{transform:scale(.85);opacity:.6}100%{transform:scale(1.55);opacity:0}}
+  @keyframes gg-dash{to{stroke-dashoffset:-36}}
+  @keyframes gg-rise{from{opacity:0;transform:translateY(14px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}
+  ::-webkit-scrollbar{width:8px}
+  ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.14);border-radius:8px}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/jsx-app" id="app-src">
+const { useState, useRef, useEffect, useMemo, useCallback } = React;
+
+/* ---------------- DATA ---------------- */
+const DEPTS = {
+  vertrieb:   {label:'Vertrieb & Kundenservice', color:'#3ED9A6', mid:'#1FAE83', deep:'#0F6B50'},
+  logistik:   {label:'Einkauf & Logistik',       color:'#CB9466', mid:'#A06A3C', deep:'#6B4222'},
+  produktion: {label:'Produktion & Labor',       color:'#AEBE4A', mid:'#7F8E2C', deep:'#525E1B'},
+  finanzen:   {label:'Finanzen & Verwaltung',    color:'#8086F2', mid:'#585ECB', deep:'#363C92'},
+  marketing:  {label:'Marketing & Kommunikation',color:'#E486B2', mid:'#C25888', deep:'#8B3360'},
+  it:         {label:'IT',                        color:'#56BFD4', mid:'#2E97AC', deep:'#1B6173'},
+};
+const STATION_DATA = [
+  {id:'s1',num:'01',title:'Bestelleingang',grid:[0,0],
+    roles:[{name:'Lisa Berger',dept:'vertrieb'}],
+    task:'Die Bestellung geht im Onlineshop ein. Lisa Berger prüft den Eingang und schickt der Kundin eine Bestätigungs-Mail.',
+    risk:'In Spitzenzeiten bleiben Bestellungen unbeantwortet liegen. Falsch erfasste Kundendaten ziehen sich durch den ganzen Prozess.'},
+  {id:'s2',num:'02',title:'Bestand prüfen',grid:[1,0],
+    roles:[{name:'Yusuf Demir',dept:'logistik'}],
+    task:'Yusuf Demir prüft im Warenwirtschaftssystem, ob die bestellten Artikel verfügbar sind.',
+    risk:'Ein veralteter Lagerbestand oder Doppelbuchungen führen zu falschen Auskünften über die Verfügbarkeit.'},
+  {id:'s3',num:'03',title:'Vorrätig?',grid:[2,0],type:'decision',deptKey:'logistik',
+    task:'Verzweigung im Prozess: Ist die Ware auf Lager? Bei JA geht es weiter zu Rechnung & Kommissionierung. Bei NEIN bestellt Sven Maier nach und der Vorgang läuft zurück zur Bestandsprüfung.',
+    risk:'Eine falsche Auskunft über die Verfügbarkeit führt zu falschem oder stark verzögertem Versand.'},
+  {id:'s4',num:'04',title:'Rechnung & Kommissionierung',grid:[2,1],
+    roles:[{name:'Hannah Pfeiffer',dept:'finanzen'},{name:'Jonas Klein',dept:'logistik'}],
+    task:'Zwei Stellen aus zwei Abteilungen arbeiten zusammen: Hannah Pfeiffer erstellt die Rechnung, Jonas Klein holt die Ware aus dem Regal (Kommissionierung).',
+    risk:'Falsches Produkt, falsche Menge oder ein Adressfehler entstehen an dieser Doppelstation besonders leicht.'},
+  {id:'s5',num:'05',title:'Qualität & Verpacken',grid:[2,2],
+    roles:[{name:'Mira Singh',dept:'produktion'},{name:'Jonas Klein',dept:'logistik'}],
+    task:'Mira Singh übernimmt die Endkontrolle (Qualitätssicherung), danach verpackt Jonas Klein die Ware versandfertig.',
+    risk:'Bruch durch ungeeignete Verpackung. Unter Zeitdruck wird die Qualitätssicherung übersprungen.'},
+  {id:'s6',num:'06',title:'Versand',grid:[1,2],
+    roles:[{name:'Tom Schmidt',dept:'logistik'}],
+    task:'Tom Schmidt bringt die Tagespakete zur Post und löst die Tracking-Mail an die Kundin aus.',
+    risk:'Die Postannahme wird verpasst; das Tracking wird nicht aktiviert und die Kundin bleibt im Ungewissen.'},
+  {id:'s7',num:'07',title:'Beim Kunden',grid:[0,2],
+    roles:[{name:'David Roth',dept:'vertrieb'}],
+    task:'Im Erfolgsfall kommt die Lieferung an. Bei einer Beschwerde übernimmt David Roth die Reklamationsbearbeitung.',
+    risk:'Verzögerung oder Bruch. Eine Beschwerde bleibt liegen — die Kundin springt ab und bestellt nicht wieder.'},
+  {id:'sven',num:'',title:'Nachbestellung',grid:[2.95,-0.55],small:true,deptKey:'logistik',
+    roles:[{name:'Sven Maier',dept:'logistik'}],
+    task:'Ist die Ware nicht vorrätig, bestellt Sven Maier die fehlenden Bio-Öle und Rohstoffe beim Lieferanten nach. Danach läuft der Prozess zurück zur Bestandsprüfung.',
+    risk:'Lange Lieferzeiten verzögern die gesamte Bestellung; die Kundin wartet ohne Rückmeldung.'},
+];
+const GEOM = {TW:170, TH:85, ox:584, oy:300};
+const iso = (c,r) => ({x: GEOM.ox + (c-r)*GEOM.TW, y: GEOM.oy + (c+r)*GEOM.TH});
+const STN = STATION_DATA.map(s => ({...s, c: iso(s.grid[0], s.grid[1])}));
+const BYID = Object.fromEntries(STN.map(s => [s.id, s]));
+const PATH = ['s1','s2','s3','s4','s5','s6','s7'].map(id => BYID[id]);
+const PROCESS_DEPTS = ['vertrieb','logistik','finanzen','produktion'];
+const CRIT = new Set([0,2,3,5]);
+const SEG_LABELS = [
+  'Vertrieb & Kundenservice → Einkauf & Logistik. Hier wird die Bestellung übergeben — ein typischer Fehlerort.',
+  'Übergabe innerhalb Einkauf & Logistik: vom Bestand zur Verfügbarkeits-Entscheidung.',
+  'Einkauf & Logistik → Finanzen & Verwaltung. Rechnung und Kommissionierung greifen ineinander.',
+  'Einkauf & Logistik → Produktion & Labor. Die Qualitätssicherung übernimmt — kritische Übergabe.',
+  'Übergabe innerhalb Produktion & Logistik zum Versand.',
+  'Einkauf & Logistik → Vertrieb & Kundenservice. Bei Beschwerden übernimmt wieder der Kundenservice.',
+];
+const deptsFor = s => s.deptKey ? [s.deptKey] : Array.from(new Set((s.roles||[]).map(r=>r.dept)));
+const hexA = (hex,a) => { const h=hex.replace('#',''); return `rgba(${parseInt(h.substr(0,2),16)},${parseInt(h.substr(2,2),16)},${parseInt(h.substr(4,2),16)},${a})`; };
+
+const THEMES = {
+  dark: {
+    bg:'#0c1310', bg2:'#0a100d', panel:'rgba(17,26,22,0.72)', panel2:'rgba(255,255,255,0.04)',
+    card:'#141d18', line:'rgba(255,255,255,0.09)', ink:'#f1eede', ink2:'rgba(241,238,222,0.6)',
+    ground:'rgba(255,255,255,0.045)', groundLine:'rgba(255,255,255,0.08)', chip:'rgba(18,27,22,0.86)',
+    halo:'radial-gradient(58% 52% at 46% 40%, rgba(80,200,140,0.18), transparent 72%)',
+    vignette:'radial-gradient(130% 100% at 50% 22%, transparent 42%, rgba(0,0,0,0.55))',
+  },
+  light: {
+    bg:'#f5f1e6', bg2:'#efe9d9', panel:'rgba(255,255,255,0.84)', panel2:'rgba(27,94,32,0.045)',
+    card:'#fffdf6', line:'rgba(27,58,42,0.14)', ink:'#1b3a2a', ink2:'rgba(27,58,42,0.6)',
+    ground:'rgba(27,94,32,0.06)', groundLine:'rgba(27,94,32,0.12)', chip:'rgba(255,255,255,0.92)',
+    halo:'radial-gradient(58% 52% at 46% 40%, rgba(102,187,106,0.26), transparent 72%)',
+    vignette:'radial-gradient(130% 100% at 50% 18%, transparent 48%, rgba(120,110,80,0.10))',
+  }
+};
+
+/* ---------------- ICONS (Lucide path data) ---------------- */
+const Svg = ({size=18, fill='none', stroke='currentColor', sw=2, children, style}) =>
+  <svg viewBox="0 0 24 24" width={size} height={size} fill={fill} stroke={stroke} strokeWidth={sw}
+       strokeLinecap="round" strokeLinejoin="round" style={style}>{children}</svg>;
+const PackageIcon = p => <Svg {...p}><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="M3.3 7 12 12l8.7-5"/><path d="M12 22V12"/></Svg>;
+const SunIcon = p => <Svg {...p}><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></Svg>;
+const MoonIcon = p => <Svg {...p}><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></Svg>;
+const RotateIcon = p => <Svg {...p}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></Svg>;
+const XIcon = p => <Svg {...p}><path d="M18 6 6 18"/><path d="m6 6 12 12"/></Svg>;
+const AlertIcon = p => <Svg {...p}><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></Svg>;
+const FlagIcon = p => <Svg {...p}><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/></Svg>;
+const SwapIcon = () => <Svg size={15} stroke="#3a2406" sw={2.4}><path d="M3 8h14"/><path d="m13 4 4 4-4 4"/><path d="M21 16H7"/><path d="m11 12-4 4 4 4"/></Svg>;
+
+/* ---------------- SCENE ---------------- */
+const pts = arr => arr.map(p => p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ');
+
+function Node({s, glow, T, onOpen, onHover, onLeave}){
+  const {x:cx, y:cy} = s.c;
+  const dk = s.deptKey || (s.roles && s.roles[0].dept);
+  const d = DEPTS[dk];
+  const {TW,TH} = GEOM;
+  const pfw=TW*0.94, pfh=TH*0.94;
+  const evt = {onClick:()=>onOpen(s.id), onMouseEnter:()=>onHover(s.id), onMouseLeave:onLeave};
+  let body;
+  if(s.type==='decision'){
+    const dy=cy-58, r=30;
+    body = <g style={{animation:'gg-float 3.6s ease-in-out infinite', cursor:'pointer',
+        filter: glow ? `drop-shadow(0 12px 24px ${d.color}cc)` : 'drop-shadow(0 8px 14px rgba(0,0,0,.35))'}} {...evt}>
+      <line x1={cx} y1={cy} x2={cx} y2={dy+r} stroke="#E8A23D" strokeWidth="3" opacity=".5"/>
+      <polygon points={pts([[cx,dy-r],[cx+r,dy],[cx,dy+r],[cx-r,dy]])} fill="#E8A23D" stroke="#FFE7BE" strokeWidth="2"/>
+      <polygon points={pts([[cx,dy-r+7],[cx+r-7,dy],[cx,dy+r-7],[cx-r+7,dy]])} fill="#F6C97A"/>
+      <text x={cx} y={dy+9} textAnchor="middle" fontSize="30" fontWeight="700" fill="#5a3d12" fontFamily="'Cormorant Garamond',serif">?</text>
+    </g>;
+  } else {
+    const bw=TW*(s.small?0.34:0.5), bh=TH*(s.small?0.34:0.5), H=s.small?40:60;
+    body = <g style={{transition:'transform .3s, filter .3s', transform: glow ? 'translateY(-10px)' : 'none', cursor:'pointer',
+        filter: glow ? `drop-shadow(0 18px 28px ${d.color}cc)` : 'drop-shadow(0 12px 16px rgba(0,0,0,.4))'}} {...evt}>
+      <polygon points={pts([[cx-bw,cy],[cx,cy+bh],[cx,cy+bh-H],[cx-bw,cy-H]])} fill={d.deep}/>
+      <polygon points={pts([[cx,cy+bh],[cx+bw,cy],[cx+bw,cy-H],[cx,cy+bh-H]])} fill={d.mid}/>
+      <polygon points={pts([[cx,cy-H-bh],[cx+bw,cy-H],[cx,cy-H+bh],[cx-bw,cy-H]])} fill={d.color} stroke="rgba(255,255,255,.28)" strokeWidth="1"/>
+    </g>;
+  }
+  return <g>
+    <polygon points={pts([[cx,cy-pfh],[cx+pfw,cy],[cx,cy+pfh],[cx-pfw,cy]])} fill={T.ground}
+      stroke={glow ? d.color : T.groundLine} strokeWidth={glow?2:1} style={{transition:'stroke .3s'}}/>
+    {glow && <ellipse cx={cx} cy={cy} rx={pfw} ry={pfh} fill="none" stroke={d.color} strokeWidth="2"
+      style={{transformBox:'fill-box', transformOrigin:'center', animation:'gg-pulse 1.9s ease-out infinite'}}/>}
+    {body}
+  </g>;
+}
+
+function Scene({glowId, T, pkgRef, onOpen, onHover, onLeave}){
+  const P = PATH.map(s=>s.c);
+  const s3=BYID.s3.c, sv=BYID.sven.c, s2=BYID.s2.c;
+  const sorted = [...STN].sort((a,z)=>a.c.y - z.c.y);
+  return (
+    <svg width="1440" height="920" viewBox="0 0 1440 920" style={{overflow:'visible', display:'block'}}>
+      <defs>
+        <marker id="ahO" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#E8A23D"/>
+        </marker>
+      </defs>
+      {P.slice(0,-1).map((_,i)=>{
+        const isC=CRIT.has(i), col=isC?'#E8A23D':'#5DC98A';
+        return <g key={'c'+i}>
+          <line x1={P[i].x} y1={P[i].y} x2={P[i+1].x} y2={P[i+1].y} stroke={col} strokeWidth={isC?15:11} strokeLinecap="round" opacity=".16"/>
+          <line x1={P[i].x} y1={P[i].y} x2={P[i+1].x} y2={P[i+1].y} stroke={col} strokeWidth={isC?6:3.5} strokeLinecap="round" opacity=".85"/>
+          <line x1={P[i].x} y1={P[i].y} x2={P[i+1].x} y2={P[i+1].y} stroke="rgba(255,255,255,.55)" strokeWidth="2" strokeLinecap="round" strokeDasharray="2 16" style={{animation:'gg-dash 1.1s linear infinite'}}/>
+        </g>;
+      })}
+      <path d={`M${s3.x},${s3.y-8} Q${(s3.x+sv.x)/2+30},${s3.y-72} ${sv.x},${sv.y-28} Q${(sv.x+s2.x)/2+40},${s2.y-150} ${s2.x+26},${s2.y-6}`}
+        fill="none" stroke="#E8A23D" strokeWidth="3" strokeDasharray="7 9" markerEnd="url(#ahO)" opacity=".85" style={{animation:'gg-dash 1.3s linear infinite'}}/>
+      {sorted.map(s => <Node key={s.id} s={s} glow={glowId===s.id} T={T} onOpen={onOpen} onHover={onHover} onLeave={onLeave}/>)}
+      <g ref={pkgRef} style={{filter:'drop-shadow(0 0 16px #5fd39a)', transition:'opacity 0.28s ease'}} opacity="0">
+        <ellipse cx="0" cy="9" rx="16" ry="7" fill="rgba(0,0,0,.35)"/>
+        <circle cx="0" cy="-7" r="23" fill="#5fd39a" opacity=".22"/>
+        <polygon points={pts([[0,-13],[14,-6],[0,1],[-14,-6]])} fill="#E3C79D"/>
+        <polygon points={pts([[0,1],[14,-6],[14,-22],[0,-15]])} fill="#B5905F"/>
+        <polygon points={pts([[-14,-6],[0,1],[0,-15],[-14,-22]])} fill="#8F6C3F"/>
+        <line x1="0" y1="-15" x2="0" y2="1" stroke="#5DC98A" strokeWidth="2.2"/>
+        <line x1="-14" y1="-13" x2="14" y2="-13" stroke="#5DC98A" strokeWidth="2.2" opacity=".75"/>
+      </g>
+    </svg>
+  );
+}
+
+function Overlay({T, showInterfaces, tooltip, setTooltip, onOpen, onHover, onLeave}){
+  const P = PATH.map(s=>s.c);
+  const jm = {x:(BYID.s3.c.x+BYID.s4.c.x)/2, y:(BYID.s3.c.y+BYID.s4.c.y)/2};
+  const sv = BYID.sven.c;
+  return (
+    <div style={{position:'absolute', inset:0, pointerEvents:'none'}}>
+      {STN.map(s=>{
+        const dy = s.type==='decision' ? -118 : (s.small ? -92 : -126);
+        const dk = s.deptKey || (s.roles && s.roles[0].dept);
+        const d = DEPTS[dk];
+        const sub = (s.roles||[]).map(r=>r.name).join(' · ');
+        return <div key={'chip'+s.id} onClick={()=>onOpen(s.id)} onMouseEnter={()=>onHover(s.id)} onMouseLeave={onLeave}
+          style={{position:'absolute', left:s.c.x, top:s.c.y+dy, transform:'translate(-50%,-100%)', pointerEvents:'auto', cursor:'pointer',
+            display:'flex', alignItems:'center', gap:9, padding:'7px 13px 7px 8px', borderRadius:12, background:T.chip,
+            border:`1px solid ${T.line}`, backdropFilter:'blur(8px)', WebkitBackdropFilter:'blur(8px)', boxShadow:'0 8px 20px rgba(0,0,0,.28)', whiteSpace:'nowrap'}}>
+          {s.num
+            ? <span style={{display:'inline-flex', alignItems:'center', justifyContent:'center', width:26, height:26, borderRadius:8, background:d.color, color:'#10231a', fontWeight:700, fontSize:13}}>{s.num}</span>
+            : <span style={{width:11, height:11, borderRadius:'50%', background:d.color, marginLeft:5}}/>}
+          <span style={{display:'flex', flexDirection:'column', lineHeight:1.15}}>
+            <span style={{fontFamily:"'Cormorant Garamond',serif", fontWeight:600, fontSize:17, color:T.ink}}>{s.title}</span>
+            <span style={{fontSize:10.5, letterSpacing:'.03em', color:T.ink2, marginTop:1}}>{sub}</span>
+          </span>
+        </div>;
+      })}
+      {showInterfaces && P.slice(0,-1).map((_,i)=>{
+        const mx=(P[i].x+P[i+1].x)/2, my=(P[i].y+P[i+1].y)/2 - 6;
+        const isC=CRIT.has(i);
+        return <div key={'mk'+i}
+          onMouseEnter={()=>setTooltip({x:mx, y:my-16, text:SEG_LABELS[i], critical:isC})}
+          onMouseLeave={()=>setTooltip(null)}
+          style={{position:'absolute', left:mx, top:my, transform:'translate(-50%,-50%)', pointerEvents:'auto', cursor:'help', zIndex:6}}>
+          {isC
+            ? <div style={{width:32, height:32, borderRadius:'50%', background:'#E8A23D', display:'flex', alignItems:'center', justifyContent:'center', boxShadow:'0 4px 14px rgba(232,162,61,.5)', border:'2px solid #FFEFD2'}}><SwapIcon/></div>
+            : <div style={{width:12, height:12, background:T.chip, border:`2px solid ${T.ink2}`, transform:'rotate(45deg)'}}/>}
+        </div>;
+      })}
+      {showInterfaces && <div style={{position:'absolute', left:jm.x+38, top:jm.y, transform:'translate(-50%,-50%)', pointerEvents:'none', padding:'3px 11px', borderRadius:999, background:'#1FAE83', color:'#06241a', fontWeight:700, fontSize:12, letterSpacing:'.05em', boxShadow:'0 4px 12px rgba(31,174,131,.4)'}}>JA ↓</div>}
+      {showInterfaces && <div style={{position:'absolute', left:sv.x, top:sv.y+34, transform:'translate(-50%,-50%)', pointerEvents:'none', padding:'3px 11px', borderRadius:999, background:'#E8A23D', color:'#3a2406', fontWeight:700, fontSize:12, letterSpacing:'.04em', boxShadow:'0 4px 12px rgba(232,162,61,.4)'}}>NEIN · Nachbestellen</div>}
+      {tooltip && <div style={{position:'absolute', left:tooltip.x, top:tooltip.y, transform:'translate(-50%,-100%)', pointerEvents:'none', zIndex:20, width:240, padding:'11px 14px', borderRadius:12, background:tooltip.critical?'rgba(58,36,8,.97)':'rgba(14,21,17,.97)', border:`1px solid ${tooltip.critical?'#E8A23D':'rgba(255,255,255,.12)'}`, color:'#f3efe3', fontSize:12.5, lineHeight:1.45, boxShadow:'0 14px 34px rgba(0,0,0,.5)'}}>
+        <div style={{fontWeight:700, marginBottom:4, color:tooltip.critical?'#F4C57E':'#9fe9c4', fontSize:10.5, letterSpacing:'.08em', textTransform:'uppercase'}}>{tooltip.critical?'⚠ Abteilungswechsel':'Schnittstelle'}</div>
+        {tooltip.text}
+      </div>}
+    </div>
+  );
+}
+
+/* ---------------- DETAIL MODAL ---------------- */
+function Modal({station, isBn, onToggle, onClose}){
+  if(!station) return null;
+  const roles = (station.roles||[]).map(r=>{ const d=DEPTS[r.dept]; return {name:r.name, deptLabel:d.label, color:d.color, bg:hexA(d.color,0.15), border:hexA(d.color,0.5)}; });
+  return (
+    <div onClick={onClose} style={{position:'absolute', inset:0, zIndex:50, background:'rgba(5,9,7,.55)', backdropFilter:'blur(3px)', WebkitBackdropFilter:'blur(3px)', display:'flex', alignItems:'center', justifyContent:'center', padding:40}}>
+      <div onClick={e=>e.stopPropagation()} style={{position:'relative', width:580, maxWidth:'92%', borderRadius:22, background:'var(--card)', border:'1px solid var(--line)', boxShadow:'0 30px 80px rgba(0,0,0,.55)', padding:'32px 34px', animation:'gg-rise .28s cubic-bezier(.2,.8,.2,1)'}}>
+        <button onClick={onClose} style={{position:'absolute', top:20, right:20, width:36, height:36, display:'flex', alignItems:'center', justifyContent:'center', border:'1px solid var(--line)', borderRadius:10, cursor:'pointer', background:'var(--panel2)', color:'var(--ink2)'}}><XIcon size={17}/></button>
+        <div style={{display:'flex', alignItems:'center', gap:14, marginBottom:18}}>
+          <span style={{fontFamily:"'Cormorant Garamond',serif", fontWeight:700, fontSize:40, lineHeight:1, color:'var(--ink2)', opacity:.7}}>{station.num||'•'}</span>
+          <h2 style={{margin:0, fontFamily:"'Cormorant Garamond',serif", fontWeight:700, fontSize:30, lineHeight:1.05, color:'var(--ink)'}}>{station.title}</h2>
+        </div>
+        <div style={{display:'flex', flexWrap:'wrap', gap:9, marginBottom:22}}>
+          {roles.map((r,i)=>
+            <div key={i} style={{display:'flex', alignItems:'center', gap:9, padding:'8px 13px 8px 11px', borderRadius:12, background:r.bg, border:`1px solid ${r.border}`}}>
+              <span style={{width:9, height:9, borderRadius:'50%', background:r.color}}/>
+              <div style={{display:'flex', flexDirection:'column', lineHeight:1.2}}>
+                <span style={{fontSize:14, fontWeight:600, color:'var(--ink)'}}>{r.name}</span>
+                <span style={{fontSize:11, color:r.color, fontWeight:500}}>{r.deptLabel}</span>
+              </div>
+            </div>
+          )}
+        </div>
+        <div style={{marginBottom:18}}>
+          <span style={{display:'block', fontSize:11, fontWeight:600, letterSpacing:'.12em', textTransform:'uppercase', color:'var(--ink2)', marginBottom:7}}>Tätigkeit</span>
+          <p style={{margin:0, fontSize:15, lineHeight:1.55, color:'var(--ink)'}}>{station.task}</p>
+        </div>
+        <div style={{display:'flex', gap:13, padding:'15px 16px', borderRadius:14, background:'rgba(232,162,61,.1)', border:'1px solid rgba(232,162,61,.3)', marginBottom:24}}>
+          <div style={{flexShrink:0, marginTop:1, color:'#E8A23D'}}><AlertIcon size={20} stroke="#E8A23D"/></div>
+          <div>
+            <span style={{display:'block', fontSize:11, fontWeight:600, letterSpacing:'.1em', textTransform:'uppercase', color:'#E8A23D', marginBottom:4}}>Was kann schiefgehen?</span>
+            <p style={{margin:0, fontSize:14, lineHeight:1.5, color:'var(--ink)'}}>{station.risk}</p>
+          </div>
+        </div>
+        <button onClick={onToggle} style={{display:'flex', alignItems:'center', justifyContent:'center', gap:9, width:'100%', padding:14, borderRadius:13, cursor:'pointer', fontFamily:'Inter', fontWeight:600, fontSize:14.5,
+          ...(isBn ? {border:'none', background:'#E8A23D', color:'#2a1a05'} : {border:'1px solid rgba(232,162,61,.5)', background:'transparent', color:'#E8A23D'})}}>
+          <FlagIcon size={17} fill={isBn?'#2a1a05':'none'}/>
+          {isBn ? 'Als Engpass markiert — entfernen' : 'Als Engpass markieren'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- APP ---------------- */
+function App(){
+  const [theme, setTheme] = useState('dark');
+  const [running, setRunning] = useState(false);
+  const [currentIndex, setCurrentIndex] = useState(-1);
+  const [activeId, setActiveId] = useState(null);
+  const [hoverId, setHoverId] = useState(null);
+  const [visited, setVisited] = useState([]);
+  const [bottlenecks, setBottlenecks] = useState([]);
+  const [tooltip, setTooltip] = useState(null);
+  const [scale, setScale] = useState(1);
+  const pkgRef = useRef(null);
+  const rafRef = useRef(null);
+  const idxRef = useRef(-1);
+  const visRef = useRef([]);
+  const T = THEMES[theme];
+
+  useEffect(()=>{
+    const fit = () => setScale(Math.min(window.innerWidth/1920, window.innerHeight/1080));
+    fit(); window.addEventListener('resize', fit);
+    return ()=>window.removeEventListener('resize', fit);
+  },[]);
+
+  useEffect(()=>{ // initial package placement
+    if(pkgRef.current){ const c=BYID.s1.c; pkgRef.current.setAttribute('transform',`translate(${c.x},${c.y})`); pkgRef.current.setAttribute('opacity','0'); }
+  },[]);
+
+  useEffect(()=>()=>{ if(rafRef.current) cancelAnimationFrame(rafRef.current); },[]);
+
+  const toggleBn = useCallback(id=>{
+    setBottlenecks(b => b.includes(id) ? b.filter(x=>x!==id) : [...b, id]);
+  },[]);
+
+  const run = useCallback(()=>{
+    if(running) return;
+    if(rafRef.current) cancelAnimationFrame(rafRef.current);
+    // Smooth restart: fade out an evtl. noch sichtbares Paket, dann snap zu S1 + fade in
+    if(pkgRef.current) pkgRef.current.setAttribute('opacity','0');
+    setActiveId(null); setTooltip(null);
+    setTimeout(()=>{
+      if(pkgRef.current){
+        const c0 = BYID.s1.c;
+        pkgRef.current.setAttribute('transform',`translate(${c0.x},${c0.y})`);
+        pkgRef.current.setAttribute('opacity','1');
+      }
+      const P = PATH.map(s=>s.c);
+      const seg=[]; let total=0;
+      for(let i=0;i<P.length-1;i++){ const l=Math.hypot(P[i+1].x-P[i].x, P[i+1].y-P[i].y); seg.push(l); total+=l; }
+      const cum=[0]; for(let i=0;i<seg.length;i++) cum.push(cum[i]+seg[i]);
+      const frac = cum.map(c=>c/total);
+      idxRef.current = 0;
+      visRef.current = Array.from(new Set(deptsFor(PATH[0])));
+      setRunning(true); setCurrentIndex(0); setVisited(visRef.current);
+      const dur = 8000;
+      const start = performance.now();
+      const ease = t => t<0.5 ? 2*t*t : 1 - Math.pow(-2*t+2,2)/2;
+      const step = now => {
+        let t=(now-start)/dur; if(t>1)t=1;
+        const e=ease(t), dist=e*total;
+        let i=0; while(i<seg.length-1 && cum[i+1]<dist) i++;
+        const f = seg[i] ? (dist-cum[i])/seg[i] : 0;
+        const x=P[i].x+(P[i+1].x-P[i].x)*f, y=P[i].y+(P[i+1].y-P[i].y)*f;
+        if(pkgRef.current) pkgRef.current.setAttribute('transform',`translate(${x},${y})`);
+        let k=0; for(let j=0;j<frac.length;j++){ if(e+1e-6>=frac[j]) k=j; }
+        if(k!==idxRef.current){
+          idxRef.current=k;
+          const vis=new Set(visRef.current);
+          for(let j=0;j<=k;j++) deptsFor(PATH[j]).forEach(d=>vis.add(d));
+          visRef.current=Array.from(vis);
+          setCurrentIndex(k); setVisited(visRef.current);
+        }
+        if(t<1) rafRef.current=requestAnimationFrame(step);
+        else setRunning(false);
+      };
+      rafRef.current=requestAnimationFrame(step);
+    }, 290);
+  },[running]);
+
+  const curPathId = currentIndex>=0 && PATH[currentIndex] ? PATH[currentIndex].id : null;
+  const glowId = activeId || hoverId || curPathId;
+  const activeStation = activeId ? BYID[activeId] : null;
+  const departments = ['vertrieb','logistik','produktion','finanzen','marketing','it'].map(k=>({key:k, ...DEPTS[k], inProcess:PROCESS_DEPTS.includes(k)}));
+
+  const rootVars = {'--card':T.card, '--line':T.line, '--panel2':T.panel2, '--ink':T.ink, '--ink2':T.ink2};
+
+  return (
+    <div style={{position:'fixed', inset:0, background:T.bg2, overflow:'hidden'}}>
+      <div style={{width:1920, height:1080, position:'absolute', top:'50%', left:'50%', transform:`translate(-50%,-50%) scale(${scale})`, transformOrigin:'center', overflow:'hidden', fontFamily:'Inter,system-ui,sans-serif', background:T.bg, color:T.ink, WebkitFontSmoothing:'antialiased', ...rootVars}}>
+
+        <div style={{position:'absolute', top:92, left:0, right:404, bottom:0, background:T.halo}}/>
+
+        {/* TOP BAR */}
+        <div style={{position:'absolute', top:0, left:0, right:0, height:92, zIndex:30, display:'flex', alignItems:'center', justifyContent:'space-between', padding:'0 36px', background:T.panel, backdropFilter:'blur(14px)', WebkitBackdropFilter:'blur(14px)', borderBottom:`1px solid ${T.line}`}}>
+          <div style={{display:'flex', alignItems:'center', gap:16}}>
+            <div style={{position:'relative', width:42, height:42, borderRadius:'50%', background:'radial-gradient(120% 120% at 32% 28%, #A5D6A7, #2E7D32 62%, #1B5E20)', boxShadow:'0 6px 18px rgba(46,125,50,.45)'}}>
+              <div style={{position:'absolute', top:9, left:9, width:11, height:11, borderRadius:'50%', background:'rgba(255,255,255,.85)'}}/>
+            </div>
+            <div style={{display:'flex', flexDirection:'column', lineHeight:1.05}}>
+              <span style={{fontFamily:"'Cormorant Garamond',serif", fontWeight:700, fontSize:27, color:T.ink}}>GreenGlow Cosmetics</span>
+              <span style={{fontSize:11.5, letterSpacing:'.16em', textTransform:'uppercase', color:T.ink2, marginTop:2}}>Der Weg einer Bestellung · Ablauforganisation</span>
+            </div>
+          </div>
+          <div style={{display:'flex', alignItems:'center', gap:14}}>
+            <div style={{display:'flex', alignItems:'center', gap:12, padding:'9px 18px', borderRadius:14, background:T.panel2, border:`1px solid ${T.line}`}}>
+              <span style={{fontSize:11, letterSpacing:'.12em', textTransform:'uppercase', color:T.ink2}}>Beteiligte Abteilungen</span>
+              <span style={{fontFamily:"'Cormorant Garamond',serif", fontWeight:700, fontSize:25, color:T.ink}}><span style={{color:'#5DC98A'}}>{visited.length}</span> / 6</span>
+            </div>
+            <button onClick={run} style={{display:'flex', alignItems:'center', gap:10, padding:'12px 20px', border:'none', borderRadius:13, cursor:'pointer', fontFamily:'Inter', fontWeight:600, fontSize:14.5, color:'#f3f7f2', background:'linear-gradient(135deg,#2E7D32,#1B5E20)', boxShadow:'0 8px 22px rgba(27,94,32,.45)', opacity:running?.8:1}}>
+              <PackageIcon/><span>{running ? 'läuft …' : 'Bestellung durchlaufen lassen'}</span>
+            </button>
+            <button onClick={()=>setTheme(t=>t==='dark'?'light':'dark')} style={{width:46, height:46, display:'flex', alignItems:'center', justifyContent:'center', border:`1px solid ${T.line}`, borderRadius:13, cursor:'pointer', background:T.panel2, color:T.ink}}>
+              {theme==='dark' ? <SunIcon size={20}/> : <MoonIcon size={20}/>}
+            </button>
+          </div>
+        </div>
+
+        {/* MAIN */}
+        <div style={{position:'absolute', top:92, left:0, right:0, bottom:0, display:'flex'}}>
+          <div style={{flex:1, position:'relative', display:'flex', alignItems:'center', justifyContent:'center', minWidth:0}}>
+            <div style={{position:'relative', width:1440, height:920}}>
+              <div style={{position:'absolute', inset:0, zIndex:1}}>
+                <Scene glowId={glowId} T={T} pkgRef={pkgRef} onOpen={setActiveId} onHover={setHoverId} onLeave={()=>setHoverId(null)}/>
+              </div>
+              <div style={{position:'absolute', inset:0, zIndex:2}}>
+                <Overlay T={T} showInterfaces={true} tooltip={tooltip} setTooltip={setTooltip} onOpen={setActiveId} onHover={setHoverId} onLeave={()=>setHoverId(null)}/>
+              </div>
+              <div style={{position:'absolute', left:0, right:0, bottom:6, textAlign:'center', zIndex:3, pointerEvents:'none'}}>
+                <span style={{fontSize:12.5, color:T.ink2, letterSpacing:'.03em'}}>Klicke eine Station für Details · Schwebe über die Marker, um Schnittstellen zu sehen</span>
+              </div>
+            </div>
+            <div style={{position:'absolute', inset:0, pointerEvents:'none', background:T.vignette}}/>
+          </div>
+
+          {/* SIDEBAR */}
+          <div style={{width:404, flexShrink:0, height:'100%', padding:'26px 26px 30px', background:T.panel, borderLeft:`1px solid ${T.line}`, backdropFilter:'blur(14px)', WebkitBackdropFilter:'blur(14px)', display:'flex', flexDirection:'column', gap:18, overflow:'auto', zIndex:20}}>
+
+            <div style={{padding:20, borderRadius:18, background:T.panel2, border:`1px solid ${T.line}`}}>
+              <div style={{display:'flex', alignItems:'baseline', justifyContent:'space-between', marginBottom:13}}>
+                <span style={{fontFamily:"'Cormorant Garamond',serif", fontWeight:600, fontSize:21, color:T.ink}}>Abteilungen</span>
+                <span style={{fontSize:11, letterSpacing:'.1em', textTransform:'uppercase', color:T.ink2}}>{visited.length} von 6 beteiligt</span>
+              </div>
+              {departments.map(d=>
+                <div key={d.key} style={{display:'flex', alignItems:'center', gap:11, padding:'6px 0'}}>
+                  <span style={{width:13, height:13, borderRadius:4, flexShrink:0, background:d.color}}/>
+                  <span style={{flex:1, fontSize:13.5, color:T.ink}}>{d.label}</span>
+                  {visited.includes(d.key)
+                    ? <span style={{fontSize:10, fontWeight:600, letterSpacing:'.06em', textTransform:'uppercase', color:'#5DC98A', padding:'2px 8px', borderRadius:999, background:'rgba(93,201,138,.14)'}}>beteiligt</span>
+                    : !d.inProcess
+                      ? <span style={{fontSize:10, letterSpacing:'.06em', textTransform:'uppercase', color:T.ink2, opacity:.6}}>nicht im Auftrag</span>
+                      : null}
+                </div>
+              )}
+            </div>
+
+            <div style={{padding:20, borderRadius:18, background:T.panel2, border:`1px solid ${T.line}`}}>
+              <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', marginBottom:12}}>
+                <span style={{fontFamily:"'Cormorant Garamond',serif", fontWeight:600, fontSize:21, color:T.ink}}>Identifizierte Engpässe</span>
+                <button onClick={()=>setBottlenecks([])} style={{display:'flex', alignItems:'center', gap:6, padding:'6px 11px', border:`1px solid ${T.line}`, borderRadius:9, cursor:'pointer', background:'transparent', color:T.ink2, fontFamily:'Inter', fontSize:11.5}}>
+                  <RotateIcon size={13}/>Reset
+                </button>
+              </div>
+              {bottlenecks.length>0
+                ? bottlenecks.map(id=>{ const s=BYID[id]; const dk=s.deptKey||s.roles[0].dept; return (
+                    <div key={id} style={{display:'flex', alignItems:'center', gap:11, padding:'9px 11px', marginBottom:8, borderRadius:11, background:'rgba(232,162,61,.12)', border:'1px solid rgba(232,162,61,.32)'}}>
+                      <span style={{width:9, height:9, borderRadius:'50%', flexShrink:0, background:DEPTS[dk].color}}/>
+                      <span style={{flex:1, fontSize:13, fontWeight:500, color:T.ink}}>{s.title}</span>
+                      <button onClick={()=>toggleBn(id)} style={{display:'flex', border:'none', background:'transparent', cursor:'pointer', color:T.ink2, padding:2}}><XIcon size={15}/></button>
+                    </div>
+                  ); })
+                : <p style={{margin:0, fontSize:13, lineHeight:1.5, color:T.ink2}}>Noch keine markiert. Öffne eine Station und markiere kritische Schnittstellen — besonders dort, wo die Bestellung die Abteilung wechselt.</p>}
+            </div>
+
+            <div style={{padding:20, borderRadius:18, background:'linear-gradient(160deg, rgba(46,125,50,.16), rgba(46,125,50,.04))', border:`1px solid ${T.line}`}}>
+              <span style={{display:'block', fontSize:11, fontWeight:600, letterSpacing:'.14em', textTransform:'uppercase', color:'#7FCFA0', marginBottom:9}}>Deine Aufgabe</span>
+              <p style={{margin:0, fontSize:13.5, lineHeight:1.55, color:T.ink}}>Eine einzige Bestellung wandert durch <strong style={{color:'#7FCFA0'}}>mehrere Abteilungen</strong>. Finde die <strong>2 kritischsten Schnittstellen</strong> — meist dort, wo die Bestellung die Abteilung wechselt — markiere sie als Engpass und überlege eine Optimierung.</p>
+            </div>
+
+          </div>
+        </div>
+
+        <Modal station={activeStation} isBn={activeId ? bottlenecks.includes(activeId) : false} onToggle={()=>toggleBn(activeId)} onClose={()=>setActiveId(null)}/>
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+<script>
+(function(){
+  try {
+    var src = document.getElementById('app-src').textContent;
+    var out = Babel.transform(src, {presets:[['react',{runtime:'classic'}]]}).code;
+    var s = document.createElement('script');
+    s.textContent = out;
+    document.body.appendChild(s);
+  } catch(e){
+    document.getElementById('root').innerHTML = '<pre style="color:#fff;padding:20px;font:13px monospace;white-space:pre-wrap">'+(e && e.stack ? e.stack : String(e))+'</pre>';
+  }
+})();
+</script>
+</body>
+</html>
